@@ -9,7 +9,7 @@ function Expand-Template {
 }
 
 function Parse-XML {
-  param($XMLFile, $LabelRegEx)
+  param($XMLFile, $LabelPattern)
   try {
     [xml]$XML = Get-Content -Path $XMLFile.FullName -Encoding utf8
   }
@@ -19,7 +19,7 @@ function Parse-XML {
   }
   if (-not $XML) { return }
   foreach ($Node in $XML.SelectNodes("/LanguageData/*")) {
-    if ($Node.Name -notmatch "^$($LabelRegEx)$") { continue }
+    if ($Node.Name -notmatch "^$($LabelPattern)$") { continue }
     $prevSibling = $Node.PreviousSibling
     if (-not $prevSibling) { continue }
     if ($prevSibling.NodeType -ne 'Comment') { continue }
@@ -64,11 +64,22 @@ function ConvertTo-WikiIdAttr { # Similar to MediaWiki's escapeIdInternal()
 }
 
 function ConvertTo-WikiTitle {
-  param($Label)
-  $Label = $Label -replace ' ', '_'
-  $Label = [System.Uri]::EscapeDataString($Label)
-  $Label = $Label -replace '%2F', '/' -replace '%3A', ':'
-  return $Label
+  param($String)
+  $String = $String -replace ' ', '_'
+  $String = [System.Uri]::EscapeDataString($String)
+  $String = $String -replace '%2F', '/' -replace '%3A', ':'
+  $String
+}
+
+function ConvertTo-SentenceCase {
+  param($String)
+  $String.Substring(0, 1).ToUpper() + $String.Substring(1)
+}
+
+function New-Def {
+  param($Name, $Pattern = "\w+\.label", $WikiPage)
+  $PSBoundParameters['Pattern'] = $Pattern
+  @{} + $PSBoundParameters
 }
 
 git submodule update --init --remote --force
@@ -88,25 +99,25 @@ $Timestamp = [DateTime]::UtcNow.ToString("yyyy-MM-dd HH:mm:ss 'UTC'")
 $Glossaries = @{}
 
 $Defs = @(
-  ("Thing", "\w+\.label"),
-  ("ResearchProject", "\w+\.label", "Research"),
-  ("Stat", "\w+\.label"),
-  ("Ability", "\w+\.label"),
-  ("Incident", "\w+\.label"),
-  ("Biome", "\w+\.label", "Biomes"),
-  ("Skill", "\w+\.label", "Skills"),
-  ("Hediff", "\w+\.label", "Hediffs"),
-  ("Trait", ".+\.label", "Traits"),
-  ("RoyalTitle", "\w+\.label", "Titles"),
-  ("WeaponTrait", "\w+\.label"),
-  ("Meme", "\w+\.label", "Memes"),
-  ("Gene", "\w+\.label", "Genes"),
-  ("Xenotype", "\w+\.label"),
-  ("PsychicRitual", "\w+\.label", "Psychic_rituals"),
-  ("Landmark", "\w+\.label", "Landmarks"),
-  ("WorkType", "\w+\.labelShort", "Work"),
-  ("Faction", "\w+\.label"),
-  ("RoomRole", "\w+\.label")
+  New-Def "Thing"
+  New-Def "ResearchProject" -WikiPage "Research"
+  New-Def "Stat"
+  New-Def "Ability"
+  New-Def "Incident"
+  New-Def "Biome" -WikiPage "Biomes"
+  New-Def "Skill" -WikiPage "Skills"
+  New-Def "Hediff" -WikiPage "Hediffs"
+  New-Def "Trait" -Pattern ".+\.label" -WikiPage "Traits"
+  New-Def "RoyalTitle" -WikiPage "Titles"
+  New-Def "WeaponTrait"
+  New-Def "Meme" -WikiPage "Memes"
+  New-Def "Gene" -WikiPage "Genes"
+  New-Def "Xenotype"
+  New-Def "PsychicRitual" -WikiPage "Psychic_rituals"
+  New-Def "Landmark" -WikiPage "Landmarks"
+  New-Def "WorkType" -Pattern "\w+\.labelShort" -WikiPage "Work"
+  New-Def "Faction"
+  New-Def "RoomRole"
 )
 
 $CacheFile = "wiki_titles.txt"
@@ -181,23 +192,21 @@ foreach ($Language in Get-ChildItem -Path "$GamePath\Data\Core\Languages") {
     }
     # Collect glossary entries:
     foreach ($Def in $Defs) {
-      $DefName, $DefLabelsRegEx, $DefWikiPage = $Def
-      $Path = "$($TransFile.FullName)\DefInjected\$($DefName)Def"
+      $Path = "$($TransFile.FullName)\DefInjected\$($Def.Name)Def"
       if (!(Test-Path $Path)) { continue }
       $XMLs = Get-ChildItem -Path $Path -Filter "*.xml" -Recurse
       foreach ($XML in $XMLs) {
         if ($XML.BaseName -eq 'ImpliedDefs') { continue }
         if ($XML.BaseName -like 'Ethereal_*') { continue }
-        foreach ($Match in (Parse-XML $XML $DefLabelsRegEx)) {
+        foreach ($Match in (Parse-XML $XML $Def.Pattern)) {
           if ($Match.English -eq 'Mote') { continue }
           if ($Match.Translation -eq 'TODO') { continue }
           [PSCustomObject]@{
             Id = $EntryId++
             English = $Match.English
             Translation = $Match.Translation
-            DefName = $DefName
             DLC = $DLC.BaseName
-            WikiPage = $DefWikiPage
+            Def = $Def
           }
         }
       }
@@ -205,17 +214,16 @@ foreach ($Language in Get-ChildItem -Path "$GamePath\Data\Core\Languages") {
   }
   # Create table rows:
   $Rows = foreach ($Entry in ($GlossaryEntries | Sort-Object English, Id)) {
-    $DefNameFriendly = ($Entry.DefName -creplace '(?<!^)([A-Z])', '&nbsp;$1').ToLower()
-    if ($Entry.WikiPage) {
-      $Fragment = $Entry.English.Substring(0, 1).ToUpper() + $Entry.English.Substring(1)
-      $Fragment = ConvertTo-WikiIdAttr $Fragment 'legacy'
-      $Page = "$($Entry.WikiPage)#$Fragment"
+    $DefNameFriendly = ($Entry.Def.Name -creplace '(?<!^)([A-Z])', '&nbsp;$1').ToLower()
+    $Page = if ($Entry.Def.WikiPage) {
+      $IdAttr = ConvertTo-WikiIdAttr $Entry.English 'legacy'
+      "$($Entry.Def.WikiPage)#$(ConvertTo-SentenceCase $IdAttr)"
     }
     elseif ($TitleMap.ContainsKey($Entry.English)) {
-      $Page = "$(ConvertTo-WikiTitle $TitleMap[$Entry.English])"
+      ConvertTo-WikiTitle $TitleMap[$Entry.English]
     }
     else {
-      $Page = "Special:Search/$([System.Uri]::EscapeDataString($Entry.English))"
+      "Special:Search/$([System.Uri]::EscapeDataString($Entry.English))"
     }
     $EnglishLink = "<a href=""$GameWikiUrl/wiki/$Page"">$($Entry.English)</a>"
     Create-Row $EnglishLink $Entry.Translation $DefNameFriendly $Entry.DLC
