@@ -9,7 +9,7 @@ function Expand-Template {
 }
 
 function Parse-XML {
-  param($XMLFile, $LabelPattern)
+  param($XMLFile, $KeyPattern, $LabelPattern, $PreferLabel)
   try {
     [xml]$XML = Get-Content -Path $XMLFile.FullName -Encoding utf8
   }
@@ -18,19 +18,24 @@ function Parse-XML {
     return
   }
   if (-not $XML) { return }
+  $Entries = @{}
   foreach ($Node in $XML.SelectNodes("/LanguageData/*")) {
-    if ($Node.Name -notmatch "^$($LabelPattern)$") { continue }
+    if ($Node.Name -notmatch "^($KeyPattern)\.($LabelPattern)$") { continue }
+    $Key = $Matches[1]
+    $Label = $Matches[2]
     $prevSibling = $Node.PreviousSibling
     if (-not $prevSibling) { continue }
     if ($prevSibling.NodeType -ne 'Comment') { continue }
     if ($prevSibling.Value.Trim() -notmatch '^EN: (.*)$') { continue }
-    $English = $Matches[1]
-    $Translation = $Node.InnerText.Trim()
-    [PSCustomObject]@{
-      English = $English
-      Translation = $Translation
+    $Item = [PSCustomObject]@{
+      English = $Matches[1]
+      Translation = $Node.InnerText.Trim()
     }
+    if (-not $PreferLabel) { $Item }
+    if ($Entries[$Key] -and $Label -ne $PreferLabel) { continue }
+    $Entries[$Key] = $Item
   }
+  if ($PreferLabel) { $Entries.Values }
 }
 
 function Create-Row {
@@ -77,8 +82,9 @@ function ConvertTo-SentenceCase {
 }
 
 function New-Def {
-  param($Name, $Pattern = "\w+\.label", $WikiPage)
-  $PSBoundParameters['Pattern'] = $Pattern
+  param($Name, $KeyPattern = "\w+", $LabelPattern = "label", $WikiPage, $PreferLabel)
+  $PSBoundParameters['KeyPattern'] = $KeyPattern
+  $PSBoundParameters['LabelPattern'] = $LabelPattern
   @{} + $PSBoundParameters
 }
 
@@ -107,7 +113,7 @@ $Defs = @(
   New-Def "Biome" -WikiPage "Biomes"
   New-Def "Skill" -WikiPage "Skills"
   New-Def "Hediff" -WikiPage "Hediffs"
-  New-Def "Trait" -Pattern ".+\.label" -WikiPage "Traits"
+  New-Def "Trait" -KeyPattern ".+" -WikiPage "Traits"
   New-Def "RoyalTitle" -WikiPage "Titles"
   New-Def "WeaponTrait"
   New-Def "Meme" -WikiPage "Memes"
@@ -115,9 +121,10 @@ $Defs = @(
   New-Def "Xenotype"
   New-Def "PsychicRitual" -WikiPage "Psychic_rituals"
   New-Def "Landmark" -WikiPage "Landmarks"
-  New-Def "WorkType" -Pattern "\w+\.labelShort" -WikiPage "Work"
+  New-Def "WorkType" -LabelPattern "labelShort" -WikiPage "Work"
   New-Def "Faction"
   New-Def "RoomRole"
+  New-Def "MentalState" -LabelPattern "label|beginLetterLabel" -PreferLabel "beginLetterLabel" -WikiPage "Mental_break"
 )
 
 $CacheFile = "wiki_titles.txt"
@@ -198,7 +205,7 @@ foreach ($Language in Get-ChildItem -Path "$GamePath\Data\Core\Languages") {
       foreach ($XML in $XMLs) {
         if ($XML.BaseName -eq 'ImpliedDefs') { continue }
         if ($XML.BaseName -like 'Ethereal_*') { continue }
-        foreach ($Match in (Parse-XML $XML $Def.Pattern)) {
+        foreach ($Match in (Parse-XML $XML $Def.KeyPattern $Def.LabelPattern $Def.PreferLabel)) {
           if ($Match.English -eq 'Mote') { continue }
           if ($Match.Translation -eq 'TODO') { continue }
           [PSCustomObject]@{
