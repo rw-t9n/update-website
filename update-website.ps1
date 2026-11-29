@@ -8,37 +8,37 @@ function Expand-Template {
   })
 }
 
-function Parse-XML {
-  param($XMLFile, $KeyPattern, $LabelPattern, $PreferLabel)
+function Get-Labels {
+  param($XMLFile, $KeyPattern, $LabelPattern, $PreferLabelName)
   try {
     [xml]$XML = Get-Content -Path $XMLFile.FullName -Encoding utf8
   }
   catch {
-    Write-Warning "Failed to parse $XMLFile"
+    Write-Warning "Failed to read $XMLFile"
     return
   }
   if (-not $XML) { return }
-  $Entries = @{}
+  $KeyNames = @{}
   foreach ($Node in $XML.SelectNodes("/LanguageData/*")) {
     if ($Node.Name -notmatch "^($KeyPattern)\.($LabelPattern)$") { continue }
-    $Key = $Matches[1]
-    $Label = $Matches[2]
+    $KeyName = $Matches[1]
+    $LabelName = $Matches[2]
     $prevSibling = $Node.PreviousSibling
     if (-not $prevSibling) { continue }
     if ($prevSibling.NodeType -ne 'Comment') { continue }
     if ($prevSibling.Value.Trim() -notmatch '^EN: (.*)$') { continue }
-    $Item = [PSCustomObject]@{
+    $Label = [PSCustomObject]@{
       English = $Matches[1]
       Translation = $Node.InnerText.Trim()
     }
-    if (-not $PreferLabel) { $Item }
-    if ($Entries[$Key] -and $Label -ne $PreferLabel) { continue }
-    $Entries[$Key] = $Item
+    if (-not $PreferLabelName) { $Label }
+    if ($KeyNames[$KeyName] -and $LabelName -ne $PreferLabelName) { continue }
+    $KeyNames[$KeyName] = $Label
   }
-  if ($PreferLabel) { $Entries.Values }
+  if ($PreferLabelName) { $KeyNames.Values }
 }
 
-function Create-Row {
+function New-TableRow {
   $Fields = foreach ($Field in $args) { "<td>$Field</td>" }
   return "<tr>$Fields</tr>"
 }
@@ -205,13 +205,13 @@ foreach ($Language in Get-ChildItem -Path "$GamePath\Data\Core\Languages") {
       foreach ($XML in $XMLs) {
         if ($XML.BaseName -eq 'ImpliedDefs') { continue }
         if ($XML.BaseName -like 'Ethereal_*') { continue }
-        foreach ($Match in (Parse-XML $XML $Def.KeyPattern $Def.LabelPattern $Def.PreferLabel)) {
-          if ($Match.English -eq 'Mote') { continue }
-          if ($Match.Translation -eq 'TODO') { continue }
+        foreach ($Label in (Get-Labels $XML $Def.KeyPattern $Def.LabelPattern $Def.PreferLabel)) {
+          if ($Label.English -eq 'Mote') { continue }
+          if ($Label.Translation -eq 'TODO') { continue }
           [PSCustomObject]@{
             Id = $EntryId++
-            English = $Match.English
-            Translation = $Match.Translation
+            English = $Label.English
+            Translation = $Label.Translation
             DLC = $DLC.BaseName
             Def = $Def
           }
@@ -233,7 +233,7 @@ foreach ($Language in Get-ChildItem -Path "$GamePath\Data\Core\Languages") {
       "Special:Search/$([System.Uri]::EscapeDataString($Entry.English))"
     }
     $EnglishLink = "<a href=""$GameWikiUrl/wiki/$Page"">$($Entry.English)</a>"
-    Create-Row $EnglishLink $Entry.Translation $DefNameFriendly $Entry.DLC
+    New-TableRow $EnglishLink $Entry.Translation $DefNameFriendly $Entry.DLC
   }
   $Glossary.Rows = $Rows | Group-Object { $_.ToLowerInvariant() } | ForEach-Object { $_.Group[0] }
 }
@@ -245,7 +245,7 @@ $GlossariesIndexRows = foreach ($Entry in $Entries) {
   $Glossary = $Entry.Value
   if ($Glossary.Rows.Count -eq 0) { continue }
   $English = "<a href=""$($Glossary.BaseNameKebabCase).htm"">$($Glossary.EnglishNameFriendly)</a>"
-  Create-Row $English $Glossary.NativeNameFriendly
+  New-TableRow $English $Glossary.NativeNameFriendly
   $Glossary.Timestamp = $Timestamp
   $Glossary.GameVersion = $GameVersion
   $Path = "$OutputDir\glossaries\$($Glossary.BaseNameKebabCase).htm"
